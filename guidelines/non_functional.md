@@ -1,0 +1,23 @@
+# Non-functional requirements
+
+> The qualities the system must meet beyond what it does — performance, security, compliance, availability and the like, stated as targets and rules the code must respect. It does not say how they are achieved (`architecture.md`, `code_style.md`) nor how testing works in general (`testing.md`). It exists only if such requirements matter to the project, and only the categories that matter appear in it.
+
+## Availability
+
+The bot must survive weeks of unattended running on a home server, including network outages, a reboot and a changed password. One failed cycle never ends the process; the container restarts the binary on a crash. A missed notification is the only real failure, so an unreadable date or endpoint is logged at `Error`, not `Info`.
+
+## Politeness towards the site
+
+At most one poll per 30 seconds, two HTTP requests per poll, and a client timeout of 30 seconds. No concurrency against the site. The bot uses a dedicated account so the owner can revoke it without losing their own.
+
+## Security
+
+Credentials and tokens reach the process only through the environment. Logs never contain a password, a token or a cookie. The bot never writes to the cinema account.
+
+## Observability
+
+Structured logs through `log/slog` on stdout: one line per poll with the outcome, the row count and the target date; one line per notification. Enough for `docker logs` to answer "is it alive and what did it see?".
+
+## Cost
+
+Zero recurring cost: one ntfy topic on the public server and an existing home server. No cloud resources.
