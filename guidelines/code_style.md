@@ -20,8 +20,8 @@ Everything in English: docs, plans, comments, commit messages, identifiers and l
 ## Module/file structure
 
 ```text
-cmd/cinema-bot/main.go   flag/env parsing, wiring, loop, logging
-internal/config/         Config struct, Load from environment
+cmd/cinema-bot/main.go   flag parsing, wiring, loop, logging
+internal/config/         Config struct, validation of -dates and environment
 internal/primecinemas/   Client: fetch and decode the showtimes feed
 internal/watch/          Decision logic, no I/O
 internal/state/          JSON file store

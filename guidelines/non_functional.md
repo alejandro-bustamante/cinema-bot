@@ -4,7 +4,7 @@
 
 ## Availability
 
-The bot must survive weeks of unattended running on a home server, including network outages, a reboot and a change in the feed's address. One failed cycle never ends the process; the container restarts the binary on a crash. A missed notification is the only real failure, so an unreadable date or endpoint is logged at `Error`, not `Info`.
+The bot must survive weeks of unattended running on a home server, including network outages, a reboot and a change in the feed's address. One failed cycle never ends the process; a service manager restarts the binary on a crash. A missed notification is the only real failure, so an unreadable date or endpoint is logged at `Error`, not `Info`.
 
 ## Politeness towards the site
 
@@ -12,11 +12,11 @@ At most one poll per 30 seconds, one HTTP request per poll, and a client timeout
 
 ## Security
 
-The ntfy token, when used, reaches the process only through the environment. Logs never contain a token. The bot holds no cinema credentials and never writes to the site.
+The ntfy token, when used, reaches the process only through the environment. Logs never contain a token. The ntfy topic is public and built into the binary. The bot holds no cinema credentials and never writes to the site.
 
 ## Observability
 
-Structured logs through `log/slog` on stdout: one line per poll with the outcome, the row count and the target date; one line per notification. Enough for `docker logs` to answer "is it alive and what did it see?".
+Structured logs through `log/slog` on stdout with a date and time on every line: one startup line with the watched dates and the topic; one line per poll per target date with the outcome, the row count and the date; one line per notification. Enough for the process output to answer "is it alive and what did it see?".
 
 ## Cost
 

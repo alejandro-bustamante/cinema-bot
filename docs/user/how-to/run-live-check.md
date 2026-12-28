@@ -4,7 +4,7 @@
 
 The integration test is excluded from `go test ./...`. It needs the `integration` tag, a network connection, an ntfy test topic and a person at the keyboard.
 
-The test uses `NTFY_TEST_TOPIC` from the environment. It is a separate topic from the bot's `NTFY_TOPIC`, so test pushes never mix with real ones. A random 10-character name is enough. Keep it in the untracked `.env`. The test uses `NTFY_SERVER` and `NTFY_TOKEN` when they are set.
+The test uses `NTFY_TEST_TOPIC` from the environment. It is a separate topic from the bot's built-in topic, so test pushes never mix with real ones. A random 10-character name is enough. Keep it in the untracked `.env`. The test uses `NTFY_SERVER` and `NTFY_TOKEN` when they are set.
 
 1. Load `.env` into the shell and run the test with `-count=1`:
    ```sh
@@ -17,7 +17,7 @@ The test uses `NTFY_TEST_TOPIC` from the environment. It is a separate topic fro
    Test topic: <your NTFY_TEST_TOPIC>
    Subscribe in the ntfy app (server https://ntfy.sh) before you enter the date.
    ```
-   Open the ntfy app on the phone now and subscribe to that topic. See [`subscribe-on-phone.md`](subscribe-on-phone.md); use the test topic instead of `NTFY_TOPIC`.
+   Open the ntfy app on the phone now and subscribe to that topic. See [`subscribe-on-phone.md`](subscribe-on-phone.md); use the test topic instead of the bot's topic.
 3. Enter the date at `Date to check (YYYY-MM-DD):` and press Enter. An invalid date asks again.
 4. The test sends one request to the real showtimes feed. Then it prints one of these results:
    - when the date has showtimes: the notification title and body, and a line saying it was sent to the test topic. The phone must show the push;

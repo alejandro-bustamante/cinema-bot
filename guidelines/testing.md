@@ -4,7 +4,7 @@
 
 ## Philosophy
 
-Test the logic that can be wrong in a way the owner would never notice: the decision to notify, the date matching, the state file and the response parsing. No automated end-to-end test against the live cinema site: its data changes every day. There is one opt-in integration test (`integration` build tag, in `cmd/cinema-bot`) that asks a person for a date, polls the real feed once and, when showtimes exist, publishes the notification to ntfy on `NTFY_TEST_TOPIC`; it is the manual live check, and it uses a separate topic from the bot.
+Test the logic that can be wrong in a way the owner would never notice: the decision to notify, the date matching, the state file and the response parsing. No automated end-to-end test against the live cinema site: its data changes every day. There is one opt-in integration test (`integration` build tag, in `cmd/cinema-bot`) that asks a person for a date, polls the real feed once and, when showtimes exist, publishes the notification to ntfy on `NTFY_TEST_TOPIC`; it is the manual live check, and it uses a separate topic from the bot's built-in topic.
 
 ## Tooling
 
@@ -21,4 +21,4 @@ Go's `testing` package and `net/http/httptest`. No mock libraries and no coverag
 
 `go test ./...` runs everything with no network access. Tests that would need the real site use recorded JSON payloads in `testdata/` instead.
 
-The live check is opt-in: `go test -count=1 -tags integration ./cmd/cinema-bot -run TestLiveShowtimes -v` after loading `.env` into the shell. It reads `NTFY_TEST_TOPIC` and prints the test topic so the phone can subscribe, reads a date from the terminal, calls the real feed and publishes the notification to ntfy when the date has showtimes. It prints the notification text, a message saying no showtimes were found, or the fetch or push error. It does not touch the state file.
+The live check is opt-in: `go test -count=1 -tags integration ./cmd/cinema-bot -run TestLiveShowtimes -v` after loading `.env` into the shell. It reads `NTFY_TEST_TOPIC` and prints the test topic so the phone can subscribe, reads a date from the terminal, calls the real feed and publishes the notification to `NTFY_TEST_TOPIC` when the date has showtimes. It prints the notification text, a message saying no showtimes were found, or the fetch or push error. It does not touch the state file.
