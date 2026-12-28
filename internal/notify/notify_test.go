@@ -9,12 +9,13 @@ import (
 )
 
 func TestSendPublishesToTopic(t *testing.T) {
-	var gotPath, gotTitle, gotAuth, gotBody, gotClick string
+	var gotPath, gotTitle, gotAuth, gotBody, gotClick, gotPriority string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.Path
 		gotTitle = r.Header.Get("Title")
 		gotAuth = r.Header.Get("Authorization")
 		gotClick = r.Header.Get("Click")
+		gotPriority = r.Header.Get("Priority")
 		b, _ := io.ReadAll(r.Body)
 		gotBody = string(b)
 		w.WriteHeader(http.StatusOK)
@@ -39,6 +40,9 @@ func TestSendPublishesToTopic(t *testing.T) {
 	}
 	if gotClick != "https://example.test/ecommerce/" {
 		t.Errorf("click = %s", gotClick)
+	}
+	if gotPriority != "high" {
+		t.Errorf("priority = %s", gotPriority)
 	}
 }
 

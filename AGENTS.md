@@ -16,15 +16,15 @@ One person: the project owner, who goes to Prime Cinemas Cochabamba (Hupermall, 
 
 A single Go binary, standard library only, that:
 
-- logs in to `primecinemas.com.bo` with a dedicated bot account;
-- asks the site for the current showtimes about once per minute;
-- checks whether any showtime exists for the configured target date;
+- reads the site's public showtimes feed, with no account or login;
+- asks the feed for the current showtimes about once per minute;
+- checks whether any showtime exists for each target date given at startup;
 - sends one push notification through `ntfy.sh` when showtimes for that date first appear, and again only if they disappear and come back;
 - writes structured logs and keeps a small state file so a restart does not repeat a notification.
 
-Configuration lives in environment variables: target date, poll interval, account credentials, ntfy topic.
+The target dates are passed as a command-line flag (`-dates`). Other configuration lives in environment variables: poll interval, feed URL, state file, ntfy server and token. The ntfy topic is built into the binary.
 
-Packaging into a Docker image happens after the bot works locally, for deployment on a home server or NAS.
+The bot builds as one static binary, copied and run directly on the owner's home server or NAS. No container is needed.
 
 ### Non-goals
 
@@ -38,22 +38,22 @@ Packaging into a Docker image happens after the bot works locally, for deploymen
 
 ### Success criteria
 
-- With valid credentials, one poll logs in, fetches showtimes and logs the row count. Checked in the logs.
+- One poll fetches the showtimes feed and logs the row count. Checked in the logs.
 - When the endpoint starts returning a row for the target date, the owner's phone gets the ntfy notification within two poll cycles. Checked by hand once, then with a local fake server in tests.
 - A second poll with the same result sends no second notification. Checked with the state file and tests.
 - The bot tolerates a failed poll: it logs the error and tries again on the next cycle instead of exiting.
-- The Docker image runs with the same environment variables on the owner's server.
+- The static binary runs on the owner's server with only the `-dates` flag and the environment variables it needs.
 
 ## Commands
 
 - Build: `go build ./...`
 - Test: `go test ./...`
 - Lint: `go vet ./...`
-- Run: `go run ./cmd/cinema-bot`
+- Run: `go run ./cmd/cinema-bot -dates 2026-12-31`
 
 ## Critical constraints
 
-- Never commit credentials, tokens or the ntfy topic of a private topic. They come only from environment variables or an untracked `.env` file.
+- Never commit credentials or tokens. They come only from environment variables or an untracked `.env` file. The ntfy topic is public and built into the binary.
 - Never buy a ticket, start a reservation, or write to the cinema account. The bot reads only.
 - Poll no more often than every 30 seconds, and never make more than two HTTP requests per cycle.
 - Never bypass a login, CAPTCHA or access control. If the site changes, the bot reports an error; it does not work around it.

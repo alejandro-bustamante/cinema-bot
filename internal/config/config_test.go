@@ -14,33 +14,118 @@ func lookup(values map[string]string) Env {
 }
 
 func validEnv() map[string]string {
-	return map[string]string{
-		"TARGET_DATE":           "2026-12-31",
-		"PRIMECINEMAS_USER":     "bot",
-		"PRIMECINEMAS_PASSWORD": "secret",
-		"NTFY_TOPIC":            "cinema-bot-test",
-	}
+	return map[string]string{}
+}
+
+func validDates() []string {
+	return []string{"2026-12-31"}
 }
 
 func TestLoadDefaults(t *testing.T) {
-	cfg, err := Load(lookup(validEnv()))
+	cfg, err := Load(lookup(validEnv()), validDates())
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if got := cfg.TargetDate.Format("2006-01-02"); got != "2026-12-31" {
-		t.Errorf("TargetDate = %s", got)
+	if len(cfg.TargetDates) != 1 || cfg.TargetDates[0].Format("2006-01-02") != "2026-12-31" {
+		t.Errorf("TargetDates = %v", cfg.TargetDates)
 	}
 	if cfg.PollInterval != time.Minute {
 		t.Errorf("PollInterval = %s, want 1m", cfg.PollInterval)
 	}
-	if cfg.BaseURL != "https://primecinemas.com.bo" {
-		t.Errorf("BaseURL = %s", cfg.BaseURL)
+	if cfg.ShowtimesURL != DefaultShowtimesURL {
+		t.Errorf("ShowtimesURL = %s", cfg.ShowtimesURL)
+	}
+	if cfg.SiteURL != DefaultSiteURL {
+		t.Errorf("SiteURL = %s", cfg.SiteURL)
 	}
 	if cfg.NtfyServer != "https://ntfy.sh" {
 		t.Errorf("NtfyServer = %s", cfg.NtfyServer)
 	}
+	if cfg.NtfyTopic != NtfyTopic || cfg.NtfyTopic == "" {
+		t.Errorf("NtfyTopic = %q, want the built-in topic", cfg.NtfyTopic)
+	}
 	if cfg.StateFile != "state.json" {
 		t.Errorf("StateFile = %s", cfg.StateFile)
+	}
+}
+
+func TestParseDates(t *testing.T) {
+	tests := []struct {
+		name      string
+		raw       []string
+		wantDates []string
+		wantErr   string
+	}{
+		{
+			name:      "single date",
+			raw:       []string{"2026-12-31"},
+			wantDates: []string{"2026-12-31"},
+		},
+		{
+			name:      "comma separated",
+			raw:       []string{"2027-01-01, 2026-12-31"},
+			wantDates: []string{"2026-12-31", "2027-01-01"},
+		},
+		{
+			name:      "repeated flag and duplicates",
+			raw:       []string{"2026-12-31", "2027-01-01,2026-12-31"},
+			wantDates: []string{"2026-12-31", "2027-01-01"},
+		},
+		{
+			name:    "missing",
+			raw:     nil,
+			wantErr: "-dates is required",
+		},
+		{
+			name:    "bad date",
+			raw:     []string{"31/12/2026"},
+			wantErr: "not YYYY-MM-DD",
+		},
+		{
+			name:    "empty entry",
+			raw:     []string{"2026-12-31,"},
+			wantErr: "empty date",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Load(lookup(validEnv()), tc.raw)
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatal("expected an error")
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("error %q does not contain %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			var got []string
+			for _, d := range cfg.TargetDates {
+				got = append(got, d.Format("2006-01-02"))
+			}
+			if strings.Join(got, ",") != strings.Join(tc.wantDates, ",") {
+				t.Errorf("TargetDates = %v, want %v", got, tc.wantDates)
+			}
+		})
+	}
+}
+
+func TestLoadOverridesURLs(t *testing.T) {
+	env := validEnv()
+	env["SHOWTIMES_URL"] = "http://127.0.0.1:8080/feed"
+	env["SITE_URL"] = "https://example.test/"
+	cfg, err := Load(lookup(env), validDates())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.ShowtimesURL != "http://127.0.0.1:8080/feed" {
+		t.Errorf("ShowtimesURL = %s", cfg.ShowtimesURL)
+	}
+	if cfg.SiteURL != "https://example.test" {
+		t.Errorf("SiteURL = %s", cfg.SiteURL)
 	}
 }
 
@@ -50,20 +135,16 @@ func TestLoadRejectsBadInput(t *testing.T) {
 		mutate  func(map[string]string)
 		wantErr string
 	}{
-		{"missing date", func(m map[string]string) { delete(m, "TARGET_DATE") }, "TARGET_DATE is required"},
-		{"bad date", func(m map[string]string) { m["TARGET_DATE"] = "31/12/2026" }, "not YYYY-MM-DD"},
-		{"missing user", func(m map[string]string) { delete(m, "PRIMECINEMAS_USER") }, "PRIMECINEMAS_USER is required"},
-		{"missing password", func(m map[string]string) { delete(m, "PRIMECINEMAS_PASSWORD") }, "PRIMECINEMAS_PASSWORD is required"},
-		{"missing topic", func(m map[string]string) { delete(m, "NTFY_TOPIC") }, "NTFY_TOPIC is required"},
 		{"bad interval", func(m map[string]string) { m["POLL_INTERVAL"] = "soon" }, "not a duration"},
 		{"too fast", func(m map[string]string) { m["POLL_INTERVAL"] = "5s" }, "minimum"},
-		{"bad url", func(m map[string]string) { m["PRIMECINEMAS_BASE_URL"] = "primecinemas.com.bo" }, "not an absolute URL"},
+		{"bad feed url", func(m map[string]string) { m["SHOWTIMES_URL"] = "beltron.primecinemas.com.bo/feed" }, "SHOWTIMES_URL"},
+		{"bad site url", func(m map[string]string) { m["SITE_URL"] = "primecinemas.com.bo" }, "SITE_URL"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			env := validEnv()
 			tc.mutate(env)
-			_, err := Load(lookup(env))
+			_, err := Load(lookup(env), validDates())
 			if err == nil {
 				t.Fatal("expected an error")
 			}
@@ -75,11 +156,12 @@ func TestLoadRejectsBadInput(t *testing.T) {
 }
 
 func TestLoadReportsEveryProblem(t *testing.T) {
-	_, err := Load(lookup(map[string]string{}))
+	env := map[string]string{"POLL_INTERVAL": "soon"}
+	_, err := Load(lookup(env), []string{"bad-date"})
 	if err == nil {
 		t.Fatal("expected an error")
 	}
-	for _, want := range []string{"TARGET_DATE", "PRIMECINEMAS_USER", "PRIMECINEMAS_PASSWORD", "NTFY_TOPIC"} {
+	for _, want := range []string{"-dates", "POLL_INTERVAL"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not mention %s: %v", want, err)
 		}
@@ -89,7 +171,7 @@ func TestLoadReportsEveryProblem(t *testing.T) {
 func TestLoadAcceptsLongInterval(t *testing.T) {
 	env := validEnv()
 	env["POLL_INTERVAL"] = "5m"
-	cfg, err := Load(lookup(env))
+	cfg, err := Load(lookup(env), validDates())
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}

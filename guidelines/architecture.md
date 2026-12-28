@@ -8,8 +8,8 @@ One binary, `cmd/cinema-bot`, built from small packages under `internal/`:
 
 | Component | Responsibility |
 |---|---|
-| `config` | Read and validate environment variables once at start. |
-| `primecinemas` | Log in to the site and fetch current showtimes. The only code that knows the site's HTTP details. |
+| `config` | Read and validate the command-line dates and environment variables once at start. Holds the built-in ntfy topic. |
+| `primecinemas` | Fetch the current showtimes from the site's feed. The only code that knows the feed's HTTP and JSON details. |
 | `watch` | Decide whether the target date has showtimes, and whether that is news. Holds no I/O. |
 | `state` | Load and save the small JSON file that remembers what was already notified. |
 | `notify` | Publish one message to ntfy. |
@@ -18,15 +18,15 @@ One binary, `cmd/cinema-bot`, built from small packages under `internal/`:
 ## Boundaries
 
 - Only `primecinemas` talks HTTP to the cinema site; only `notify` talks to ntfy.
-- `watch` is pure logic over a list of showtime rows and the previous state. It returns a decision (`notify` or `silent`), never performs it.
+- `watch` is pure logic over a list of showtimes and the previous state. It returns a decision (`notify` or `silent`), never performs it.
 - `state` owns the file format; no other package reads the file.
-- `config` is the only place that reads `os.Getenv`.
+- `config` is the only place that reads `os.Getenv`. `main` parses the `-dates` flag and passes the raw values to `config`.
 
 ## Data flow
 
 1. `main` loads `config`, then the `state` file.
-2. Every `POLL_INTERVAL`, `main` calls `primecinemas.Client.Showtimes`: one login request, then one request to the showtimes endpoint, reusing the cookie from the login.
-3. The rows go to `watch`, together with `TARGET_DATE` and the previous state entry for that date.
+2. Every `POLL_INTERVAL`, `main` calls `primecinemas.Client.Showtimes`: one `GET` to the showtimes feed, with no session and no credentials.
+3. The showtimes go to `watch` once per target date, together with that date and the previous state entry for it.
 4. If the decision is `notify`, `main` calls `notify.Send` and, on success, saves the new state.
 5. Errors at any step are logged and the loop continues with the next tick.
 
@@ -42,24 +42,26 @@ No database. One JSON file (`STATE_FILE`, default `state.json`) with one entry p
 
 ## External dependencies
 
-- `https://primecinemas.com.bo` — WordPress site. Login at `/wp-login.php`; showtimes from `GET /wp-admin/admin-ajax.php?action=datatables_tickets` (plugin `acedevel_my_tickets`), which needs a logged-in session. The response is a DataTables JSON object whose `data` rows the bot reads as text.
-- `https://ntfy.sh` — push service. One HTTP POST per notification; the phone app subscribes to the topic.
+- `https://beltron.primecinemas.com.bo/gomm_cinema/online/get_data2` — the showtimes feed, read by the site's own `/ecommerce/` page. Public: no login, cookie or token. It returns one entry per *programación* (a day with functions), each holding its movies, and each movie its showtimes with room, start time and format. The page `/ecommerce/` itself needs a login, but the bot does not read it.
+- `https://primecinemas.com.bo` — the public site, used only for the link in the notification.
+- `https://ntfy.sh` — push service. One HTTP POST per notification; the phone app subscribes to the built-in topic.
 
 ## Key constraints
 
 - Standard library only. A third-party module needs a written reason in the plan that introduces it.
 - The bot is read-only towards the cinema site: no reservations, no purchases.
-- A failing cycle must never stop the loop. Credentials are never logged.
-- At most two requests per cycle, one poll per interval. No session is kept between polls: each poll logs in again, so a restart or an expired cookie is never stale state.
-- The site's showtime rows are read as text, never by column order or field name, because its schema is undocumented and may change.
+- A failing cycle must never stop the loop. The bot holds no site credentials, so none can be logged.
+- One request per poll, one poll per interval. The feed needs no session, so there is no cookie or login state to keep or expire.
+- The feed is decoded into typed fields (`start_datetime`, movie `name`, room id, `tipo`). A field the code needs but cannot read is an error, logged and retried on the next poll; the bot never guesses a new layout.
 
 ## Glossary
 
 | Term | Meaning in this project | Notes |
 |---|---|---|
 | Showtime | One entry of the site's showtimes list: a function of a movie at the venue on a date. Not a ticket, seat or reservation. | Called `función` on the site; the code and docs use "showtime". |
-| Target date | The single date the owner wants to buy for, from `TARGET_DATE`. Not today's date and not a range. | One per running instance. |
-| Poll | One login request plus one showtimes request. | The unit that `POLL_INTERVAL` spaces out. |
+| Target date | A date the owner wants to buy for, given with the `-dates` flag. Not today's date and not a range. | One or more per running instance, each with its own state entry and notification. |
+| Poll | One request to the showtimes feed. | The unit that `POLL_INTERVAL` spaces out. |
 | Notification | One push message published to ntfy. | Sent once per appearance of the target date. |
+| Programación | The feed's unit for one day that has functions, with its movies and their showtimes. | Called `programación` on the site. A day with no functions is absent from the feed. |
 
 **Terms to avoid:** "booking" and "purchase" — the bot never does them; say "buy" only for what the owner does by hand. "Scraping" — the bot calls the site's own showtimes endpoint.

@@ -1,14 +1,17 @@
 // Command cinema-bot polls the cinema site and pushes an ntfy notification when
-// showtimes for the target date go on sale.
+// showtimes for a target date go on sale.
 package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -21,14 +24,38 @@ import (
 
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	if err := run(log); err != nil {
+	if err := run(log, os.Args[1:]); err != nil {
 		log.Error("stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger) error {
-	cfg, err := config.FromOS()
+// dateArgs collects the -dates flag values. The flag can be comma-separated or
+// repeated.
+type dateArgs []string
+
+func (d *dateArgs) String() string { return strings.Join(*d, ",") }
+
+func (d *dateArgs) Set(v string) error {
+	*d = append(*d, v)
+	return nil
+}
+
+func run(log *slog.Logger, args []string) error {
+	fs := flag.NewFlagSet("cinema-bot", flag.ContinueOnError)
+	var rawDates dateArgs
+	fs.Var(&rawDates, "dates", "date(s) to watch, YYYY-MM-DD; comma-separated or repeated")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+
+	cfg, err := config.FromOS(rawDates)
 	if err != nil {
 		return err
 	}
@@ -36,10 +63,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	client, err := primecinemas.New(cfg.BaseURL, cfg.User, cfg.Password, 30*time.Second, log)
-	if err != nil {
-		return err
-	}
+	client := primecinemas.New(cfg.ShowtimesURL, 30*time.Second, log)
 	ntfy := &notify.Ntfy{
 		Server: cfg.NtfyServer,
 		Topic:  cfg.NtfyTopic,
@@ -47,11 +71,16 @@ func run(log *slog.Logger) error {
 		HTTP:   &http.Client{Timeout: 30 * time.Second},
 	}
 
-	dateKey := cfg.TargetDate.Format("2006-01-02")
+	days := make([]string, len(cfg.TargetDates))
+	for i, d := range cfg.TargetDates {
+		days[i] = d.Format("2006-01-02")
+	}
+	clickURL := cfg.SiteURL + "/ecommerce/"
 	log.Info("watching",
-		"date", dateKey,
+		"dates", days,
+		"topic", cfg.NtfyTopic,
 		"interval", cfg.PollInterval,
-		"site", cfg.BaseURL,
+		"feed", cfg.ShowtimesURL,
 		"state_file", cfg.StateFile,
 	)
 
@@ -61,29 +90,37 @@ func run(log *slog.Logger) error {
 	poll := func() {
 		pollCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		rows, err := client.Showtimes(pollCtx)
+		shows, err := client.Showtimes(pollCtx)
 		if err != nil {
-			log.Error("poll failed", "date", dateKey, "err", err)
+			log.Error("poll failed", "dates", days, "err", err)
 			return
 		}
-		decision := watch.Evaluate(rows, cfg.TargetDate, time.Now(), store.Get(dateKey))
-		log.Info("poll",
-			"date", dateKey,
-			"rows", len(rows),
-			"matches", decision.Entry.Count,
-			"on_sale", decision.Entry.OnSale,
-		)
-
-		if decision.Notify {
-			title := fmt.Sprintf("Tickets on sale for %s", dateKey)
-			if err := ntfy.Send(pollCtx, title, notificationBody(cfg.TargetDate, decision), cfg.BaseURL+"/ecommerce/"); err != nil {
-				log.Error("notify failed", "date", dateKey, "err", err)
-				return
+		now := time.Now()
+		for _, date := range cfg.TargetDates {
+			day := date.Format("2006-01-02")
+			decision := watch.Evaluate(shows, date, now, store.Get(day))
+			attrs := []any{
+				"date", day,
+				"rows", len(shows),
+				"matches", decision.Entry.Count,
+				"on_sale", decision.Entry.OnSale,
 			}
-			log.Info("notified", "date", dateKey, "matches", decision.Entry.Count)
-		}
-		if err := store.Put(dateKey, decision.Entry); err != nil {
-			log.Error("save state failed", "date", dateKey, "err", err)
+			if len(shows) > 0 {
+				attrs = append(attrs, "earliest", shows[0].Start.Format("2006-01-02 15:04"))
+			}
+			log.Info("poll", attrs...)
+
+			if decision.Notify {
+				title := fmt.Sprintf("Showtimes on sale for %s", day)
+				if err := ntfy.Send(pollCtx, title, notificationBody(date, decision, clickURL), clickURL); err != nil {
+					log.Error("notify failed", "date", day, "err", err)
+					continue
+				}
+				log.Info("notified", "date", day, "matches", decision.Entry.Count)
+			}
+			if err := store.Put(day, decision.Entry); err != nil {
+				log.Error("save state failed", "date", day, "err", err)
+			}
 		}
 	}
 
@@ -100,9 +137,9 @@ func run(log *slog.Logger) error {
 	}
 }
 
-func notificationBody(date time.Time, decision watch.Decision) string {
-	body := fmt.Sprintf("%d showtime(s) for %s are on sale.\n\nBuy: https://primecinemas.com.bo/ecommerce/",
-		decision.Entry.Count, date.Format("2006-01-02"))
+func notificationBody(date time.Time, decision watch.Decision, clickURL string) string {
+	body := fmt.Sprintf("%d showtime(s) for %s are on sale.\n\nBuy: %s",
+		decision.Entry.Count, date.Format("2006-01-02"), clickURL)
 	if len(decision.Samples) > 0 {
 		body += "\n\nExamples:"
 		for _, sample := range decision.Samples {

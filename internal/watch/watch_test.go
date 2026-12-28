@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"cinema-bot/internal/primecinemas"
 	"cinema-bot/internal/state"
 )
 
@@ -16,6 +17,15 @@ func day(t *testing.T, s string) time.Time {
 	return d
 }
 
+func show(t *testing.T, movie, start, room string) primecinemas.Showtime {
+	t.Helper()
+	at, err := time.Parse("2006-01-02 15:04", start)
+	if err != nil {
+		t.Fatalf("parse %s: %v", start, err)
+	}
+	return primecinemas.Showtime{Movie: movie, Start: at, Room: room, Format: "2D"}
+}
+
 func TestEvaluate(t *testing.T) {
 	target := day(t, "2026-12-31")
 	now := time.Date(2026, 12, 26, 18, 0, 0, 0, time.UTC)
@@ -23,38 +33,38 @@ func TestEvaluate(t *testing.T) {
 
 	tests := []struct {
 		name       string
-		rows       []string
+		rows       []primecinemas.Showtime
 		prev       state.Entry
 		wantNotify bool
 		wantCount  int
 	}{
 		{
-			name:       "first appearance notifies",
-			rows:       []string{"Duna 31/12/2026 18:00", "Otra 30/12/2026 20:00"},
+			name: "first appearance notifies",
+			rows: []primecinemas.Showtime{
+				show(t, "Duna", "2026-12-31 18:00", "2"),
+				show(t, "Otra", "2026-12-30 20:00", "1"),
+			},
 			wantNotify: true,
 			wantCount:  1,
 		},
 		{
 			name:      "repeat is silent",
-			rows:      []string{"Duna 31/12/2026 18:00"},
+			rows:      []primecinemas.Showtime{show(t, "Duna", "2026-12-31 18:00", "2")},
 			prev:      notified,
 			wantCount: 1,
 		},
 		{
-			name:      "other date only is silent",
-			rows:      []string{"Duna 01/01/2027 18:00", "Otra 2026-12-25 15:00"},
-			wantCount: 0,
+			name: "other date only is silent",
+			rows: []primecinemas.Showtime{
+				show(t, "Duna", "2027-01-01 18:00", "2"),
+				show(t, "Otra", "2026-12-25 15:00", "1"),
+			},
+			prev: notified,
 		},
 		{
 			name:       "reappearance notifies again",
-			rows:       []string{"Duna 31-12-2026 18:00"},
+			rows:       []primecinemas.Showtime{show(t, "Duna", "2026-12-31 18:00", "2")},
 			prev:       state.Entry{OnSale: false, Count: 0, NotifiedAt: now.Add(-time.Hour)},
-			wantNotify: true,
-			wantCount:  1,
-		},
-		{
-			name:       "spanish long date matches",
-			rows:       []string{"Duna 31 de diciembre de 2026"},
 			wantNotify: true,
 			wantCount:  1,
 		},
@@ -88,24 +98,33 @@ func TestEvaluate(t *testing.T) {
 	}
 }
 
-func TestTextHasDateRejectsPartialDayNumbers(t *testing.T) {
-	target := day(t, "2026-01-02")
-	if TextHasDate("Funcion 12 de enero de 2026", target) {
-		t.Error("day 2 matched inside day 12")
+func TestEvaluateSamplesDescribeShowtime(t *testing.T) {
+	target := day(t, "2026-12-31")
+	rows := []primecinemas.Showtime{show(t, "JUMANJI: OPEN WORLD - 2D Sub.", "2026-12-31 19:20", "2")}
+
+	d := Evaluate(rows, target, time.Now(), state.Entry{})
+	if len(d.Samples) != 1 {
+		t.Fatalf("Samples = %v", d.Samples)
 	}
-	if !TextHasDate("Funcion 2 de enero de 2026", target) {
-		t.Error("day 2 did not match")
+	if got := d.Samples[0]; got != "JUMANJI: OPEN WORLD - 2D Sub. 19:20 (sala 2) 2D" {
+		t.Errorf("sample = %q", got)
 	}
 }
 
-func TestTextHasDateAcceptsCommonFormats(t *testing.T) {
+func TestEvaluateCountsEveryShowtimeOfTheDate(t *testing.T) {
 	target := day(t, "2026-12-31")
-	for _, text := range []string{
-		"31/12/2026", "31/12/26", "2026-12-31", "31-12-2026", "31.12.2026",
-		"31 de diciembre", "diciembre 31",
-	} {
-		if !TextHasDate(text, target) {
-			t.Errorf("%q did not match", text)
-		}
+	rows := []primecinemas.Showtime{
+		show(t, "A", "2026-12-31 14:00", "1"),
+		show(t, "A", "2026-12-31 18:00", "2"),
+		show(t, "B", "2026-12-31 23:55", "3"),
+		show(t, "C", "2027-01-01 00:10", "4"),
+	}
+
+	d := Evaluate(rows, target, time.Now(), state.Entry{})
+	if d.Entry.Count != 3 {
+		t.Errorf("Count = %d, want 3", d.Entry.Count)
+	}
+	if len(d.Samples) != 3 {
+		t.Errorf("Samples = %d, want 3", len(d.Samples))
 	}
 }

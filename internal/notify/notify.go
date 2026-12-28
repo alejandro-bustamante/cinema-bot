@@ -28,6 +28,8 @@ func (n *Ntfy) Send(ctx context.Context, title, message, clickURL string) error 
 	}
 	req.Header.Set("Title", title)
 	req.Header.Set("Tags", "clapper")
+	// High priority asks FCM to wake the phone in Doze mode.
+	req.Header.Set("Priority", "high")
 	if clickURL != "" {
 		req.Header.Set("Click", clickURL)
 	}

@@ -3,10 +3,10 @@ package watch
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
+	"cinema-bot/internal/primecinemas"
 	"cinema-bot/internal/state"
 )
 
@@ -16,39 +16,27 @@ type Decision struct {
 	Notify bool
 	// Entry is what should be stored for this date.
 	Entry state.Entry
-	// Samples are the first few matching rows, for the notification text.
+	// Samples are the first few matching showtimes, for the notification text.
 	Samples []string
 }
 
-var dateLayouts = []string{
-	"02/01/2006",
-	"2/1/2006",
-	"2006-01-02",
-	"02-01-2006",
-	"2-1-2006",
-	"02/01/06",
-	"2/1/06",
-	"02.01.2006",
-	"2.1.2006",
-}
+// dateLayout is the day key used for the target date and for comparing a
+// showtime's day.
+const dateLayout = "2006-01-02"
 
-var monthNames = []string{
-	"enero", "febrero", "marzo", "abril", "mayo", "junio",
-	"julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
-}
-
-// Evaluate decides what to do with rows (one text per showtime) for date, given
-// what the previous poll stored.
-func Evaluate(rows []string, date time.Time, now time.Time, prev state.Entry) Decision {
+// Evaluate decides what to do with showtimes for date, given what the previous
+// poll stored.
+func Evaluate(showtimes []primecinemas.Showtime, date time.Time, now time.Time, prev state.Entry) Decision {
+	day := date.Format(dateLayout)
 	var samples []string
 	count := 0
-	for _, row := range rows {
-		if !TextHasDate(row, date) {
+	for _, s := range showtimes {
+		if s.Start.Format(dateLayout) != day {
 			continue
 		}
 		count++
 		if len(samples) < 5 {
-			samples = append(samples, truncate(strings.Join(strings.Fields(row), " "), 140))
+			samples = append(samples, truncate(describe(s), 140))
 		}
 	}
 	onSale := count > 0
@@ -60,28 +48,15 @@ func Evaluate(rows []string, date time.Time, now time.Time, prev state.Entry) De
 	return d
 }
 
-// TextHasDate reports whether text contains date in any format the site uses.
-func TextHasDate(text string, date time.Time) bool {
-	for _, layout := range dateLayouts {
-		if strings.Contains(text, date.Format(layout)) {
-			return true
-		}
+func describe(s primecinemas.Showtime) string {
+	text := fmt.Sprintf("%s %s", s.Movie, s.Start.Format("15:04"))
+	if s.Room != "" {
+		text += " (sala " + s.Room + ")"
 	}
-	month := monthNames[date.Month()-1]
-	patterns := []string{
-		fmt.Sprintf(`(?i)(^|\D)%d\s+de\s+%s`, date.Day(), month),
-		fmt.Sprintf(`(?i)(^|\D)%s\s+%d(\D|$)`, month, date.Day()),
+	if s.Format != "" {
+		text += " " + s.Format
 	}
-	for _, p := range patterns {
-		re, err := regexp.Compile(p)
-		if err != nil {
-			continue
-		}
-		if re.MatchString(text) {
-			return true
-		}
-	}
-	return false
+	return strings.Join(strings.Fields(text), " ")
 }
 
 func truncate(s string, n int) string {
