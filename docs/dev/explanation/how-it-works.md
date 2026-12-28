@@ -6,13 +6,13 @@
 
 `main` runs `poll` once at start and then every `POLL_INTERVAL`.
 
-1. `primecinemas.Client.Showtimes` posts the account credentials to `/wp-login.php` and keeps the session cookie in memory. It then sends one `GET` to `/wp-admin/admin-ajax.php?action=datatables_tickets` with a DataTables server-side query and keeps only the response's `data` array.
-2. Each row is flattened into plain text (`primecinemas.CleanText`): tags removed, entities unescaped, nested values joined. The bot does not depend on a column order, because the site's schema is undocumented.
-3. `watch.Evaluate` counts the rows that contain the target date and decides whether to notify. The rule is "on sale now, not on sale in the previous poll". The previous poll comes from the state file.
-4. If the decision is to notify, `notify.Ntfy.Send` posts the message to `<NTFY_SERVER>/<NTFY_TOPIC>`. The state is saved only after a successful send, so a failed push is retried on the next poll.
-5. Any error logs one line at `Error` and the loop continues.
+1. `primecinemas.Client.Showtimes` sends one `GET` to the showtimes feed (`SHOWTIMES_URL`, by default `https://beltron.primecinemas.com.bo/gomm_cinema/online/get_data2`) and reads the last 8 MB at most. The feed is public: no login, no cookie, no token.
+2. The response is an object keyed by *programación* id. `parseFeed` walks each programación's movies and each movie's showtimes, keeps the movie name, the start time (`start_datetime`, `2006-01-02 15:04:05`), the room id (`cinema_room_id`) and the format (`tipo`), and returns them sorted by start time. A day with no functions has no programación and simply yields nothing.
+3. `watch.Evaluate` counts the showtimes whose start falls on the target date and decides whether to notify. The rule is "on sale now, not on sale in the previous poll". The previous poll comes from the state file.
+4. If the decision is to notify, `notify.Ntfy.Send` posts the message to `<NTFY_SERVER>/<NTFY_TOPIC>`, with the count and up to five examples like `JUMANJI: EL MUNDO REAL - 2D Dob 10:00 (sala 3) 2D`. The state is saved only after a successful send, so a failed push is retried on the next poll.
+5. Any error logs one line at `Error` and the loop continues. A malformed or unreadable `start_datetime` is an error, not a skipped row, because it means the feed changed.
 
-The date check accepts `31/12/2026`, `31/12/26`, `2026-12-31`, `31-12-2026`, `31.12.2026`, `31 de diciembre`, `diciembre 31`.
+The poll log line carries `rows` (showtimes in the feed), `matches` (showtimes on the target date), `on_sale`, and `earliest` (the first start time in the feed).
 
 ## State file
 
@@ -20,8 +20,10 @@ The date check accepts `31/12/2026`, `31/12/26`, `2026-12-31`, `31-12-2026`, `31
 
 ## Trying it without the live site
 
-`PRIMECINEMAS_BASE_URL` and `NTFY_SERVER` are plain URLs, so both sides can point at local servers. The tests in `internal/primecinemas` and `internal/notify` show the two minimum shapes: a login endpoint that sets a `wordpress_logged_in_*` cookie plus a JSON `data` array, and any endpoint that accepts a `POST` with a `Title` header.
+`SHOWTIMES_URL` and `NTFY_SERVER` are plain URLs, so both sides can point at local servers. `internal/primecinemas/testdata/get_data2.json` is a trimmed copy of a real response, and the tests in `internal/primecinemas` and `internal/notify` show the two minimum shapes: a JSON feed, and any endpoint that accepts a `POST` with a `Title` header.
 
 ## Known limits
 
-The client is verified against test servers only. The bot account does not exist yet, so the live row layout and whether the endpoint returns every movie without extra parameters are unconfirmed. The first live run is the check.
+- The feed takes no venue parameter and the site serves one venue (Cochabamba Hupermall), so every row is assumed to belong to it.
+- `cinema_room_id` is a number; there is no room-name table, so the notification says "sala 3".
+- The ecommerce page itself needs a login. The bot does not open it and does not need an account.

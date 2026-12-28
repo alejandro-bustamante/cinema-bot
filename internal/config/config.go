@@ -9,16 +9,22 @@ import (
 	"time"
 )
 
-// MinPollInterval is the politeness floor for polling the cinema site.
+// MinPollInterval is the politeness floor for polling the cinema feed.
 const MinPollInterval = 30 * time.Second
+
+// DefaultShowtimesURL is the feed the site's ecommerce page reads its showtimes
+// from. It needs no account.
+const DefaultShowtimesURL = "https://beltron.primecinemas.com.bo/gomm_cinema/online/get_data2"
+
+// DefaultSiteURL is the public site, used for the link in the notification.
+const DefaultSiteURL = "https://primecinemas.com.bo"
 
 // Config holds every setting the bot needs to run.
 type Config struct {
 	TargetDate   time.Time
 	PollInterval time.Duration
-	BaseURL      string
-	User         string
-	Password     string
+	ShowtimesURL string
+	SiteURL      string
 	NtfyServer   string
 	NtfyTopic    string
 	NtfyToken    string
@@ -66,18 +72,14 @@ func Load(lookup Env) (Config, error) {
 		}
 	}
 
-	cfg.BaseURL = strings.TrimRight(get("PRIMECINEMAS_BASE_URL", "https://primecinemas.com.bo"), "/")
-	if u, err := url.Parse(cfg.BaseURL); err != nil || u.Scheme == "" || u.Host == "" {
-		problems = append(problems, fmt.Sprintf("PRIMECINEMAS_BASE_URL %q is not an absolute URL", cfg.BaseURL))
+	cfg.ShowtimesURL = get("SHOWTIMES_URL", DefaultShowtimesURL)
+	if u, err := url.Parse(cfg.ShowtimesURL); err != nil || u.Scheme == "" || u.Host == "" {
+		problems = append(problems, fmt.Sprintf("SHOWTIMES_URL %q is not an absolute URL", cfg.ShowtimesURL))
 	}
 
-	cfg.User = get("PRIMECINEMAS_USER", "")
-	if cfg.User == "" {
-		problems = append(problems, "PRIMECINEMAS_USER is required")
-	}
-	cfg.Password = get("PRIMECINEMAS_PASSWORD", "")
-	if cfg.Password == "" {
-		problems = append(problems, "PRIMECINEMAS_PASSWORD is required")
+	cfg.SiteURL = strings.TrimRight(get("SITE_URL", DefaultSiteURL), "/")
+	if u, err := url.Parse(cfg.SiteURL); err != nil || u.Scheme == "" || u.Host == "" {
+		problems = append(problems, fmt.Sprintf("SITE_URL %q is not an absolute URL", cfg.SiteURL))
 	}
 
 	cfg.NtfyServer = strings.TrimRight(get("NTFY_SERVER", "https://ntfy.sh"), "/")

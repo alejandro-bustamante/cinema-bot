@@ -5,107 +5,98 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 )
 
-const showtimesJSON = `{
-  "draw": 1,
-  "recordsTotal": 2,
-  "recordsFiltered": 2,
-  "data": [
-    ["15943", "Duna: Parte tres", "31/12/2026", "18:00", "<b>Sala 5</b>", "Doblada"],
-    {"id": 7, "movie": "Hechizo", "date": "30/12/2026 &amp; 31/12/2026", "time": "20:30"}
-  ]
-}`
-
-func testServer(t *testing.T, loginOK bool) *httptest.Server {
+func fixture(t *testing.T) []byte {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/wp-login.php" && r.Method == http.MethodPost:
-			if !loginOK {
-				http.Error(w, "bad password", http.StatusOK)
-				return
-			}
-			_ = r.ParseForm()
-			if r.Form.Get("log") != "bot" || r.Form.Get("pwd") != "pw" {
-				http.Error(w, "bad credentials", http.StatusOK)
-				return
-			}
-			http.SetCookie(w, &http.Cookie{Name: "wordpress_logged_in_abc", Value: "1", Path: "/"})
-			http.Redirect(w, r, "/wp-admin/", http.StatusFound)
-		case r.URL.Path == "/wp-admin/":
-			_, _ = w.Write([]byte("<html>dashboard</html>"))
-		case r.URL.Path == "/wp-admin/admin-ajax.php":
-			if r.URL.Query().Get("action") != "datatables_tickets" {
-				http.Error(w, "unknown action", http.StatusBadRequest)
-				return
-			}
-			if _, err := r.Cookie("wordpress_logged_in_abc"); err != nil {
-				w.Header().Set("Content-Type", "text/html")
-				_, _ = w.Write([]byte("<html>login</html>"))
-				return
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(showtimesJSON))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-}
-
-func newTestClient(t *testing.T, baseURL string) *Client {
-	t.Helper()
-	c, err := New(baseURL, "bot", "pw", 5*time.Second, slog.New(slog.DiscardHandler))
+	raw, err := os.ReadFile("testdata/get_data2.json")
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatalf("read fixture: %v", err)
 	}
-	return c
+	return raw
 }
 
-func TestShowtimesLogsInAndParsesRows(t *testing.T) {
-	srv := testServer(t, true)
-	defer srv.Close()
+func testServer(t *testing.T, body []byte, status int) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("method = %s, want GET", r.Method)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
 
-	rows, err := newTestClient(t, srv.URL).Showtimes(context.Background())
+func newTestClient(t *testing.T, url string) *Client {
+	t.Helper()
+	return New(url, 5*time.Second, slog.New(slog.DiscardHandler))
+}
+
+func TestShowtimesParsesFeed(t *testing.T) {
+	srv := testServer(t, fixture(t), http.StatusOK)
+
+	shows, err := newTestClient(t, srv.URL).Showtimes(context.Background())
 	if err != nil {
 		t.Fatalf("Showtimes: %v", err)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("got %d rows, want 2: %q", len(rows), rows)
+	if len(shows) != 3 {
+		t.Fatalf("got %d showtimes, want 3: %+v", len(shows), shows)
 	}
-	if !strings.Contains(rows[0], "31/12/2026") || !strings.Contains(rows[0], "Sala 5") {
-		t.Errorf("row 0 = %q", rows[0])
+
+	// Sorted by start across programaciones, whatever the map order was.
+	wantStarts := []string{
+		"2026-12-27 19:20:00",
+		"2026-12-31 16:10:00",
+		"2026-12-31 19:20:00",
 	}
-	if strings.Contains(rows[0], "<b>") {
-		t.Errorf("row 0 still has HTML: %q", rows[0])
+	for i, want := range wantStarts {
+		if got := shows[i].Start.Format(startLayout); got != want {
+			t.Errorf("shows[%d].Start = %s, want %s", i, got, want)
+		}
 	}
-	if !strings.Contains(rows[1], "Hechizo") || !strings.Contains(rows[1], "&") {
-		t.Errorf("row 1 = %q", rows[1])
+
+	first := shows[0]
+	if first.Movie != "AVENGERS: DOOMSDAY - 2D Sub." {
+		t.Errorf("Movie = %q", first.Movie)
+	}
+	if first.Room != "3" || first.Format != "2D" {
+		t.Errorf("Room/Format = %q/%q", first.Room, first.Format)
+	}
+	if shows[1].Room != "1" || shows[1].Format != "3D" {
+		t.Errorf("shows[1] Room/Format = %q/%q", shows[1].Room, shows[1].Format)
 	}
 }
 
-func TestShowtimesFailsWithoutSessionCookie(t *testing.T) {
-	srv := testServer(t, false)
-	defer srv.Close()
+func TestShowtimesHandlesEmptyFeed(t *testing.T) {
+	srv := testServer(t, []byte(`{}`), http.StatusOK)
+
+	shows, err := newTestClient(t, srv.URL).Showtimes(context.Background())
+	if err != nil {
+		t.Fatalf("Showtimes: %v", err)
+	}
+	if len(shows) != 0 {
+		t.Fatalf("got %d showtimes, want 0", len(shows))
+	}
+}
+
+func TestShowtimesReportsHTTPStatus(t *testing.T) {
+	srv := testServer(t, []byte("boom"), http.StatusInternalServerError)
 
 	_, err := newTestClient(t, srv.URL).Showtimes(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "no session cookie") {
+	if err == nil || !strings.Contains(err.Error(), "500") {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestShowtimesRejectsHTMLResponse(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/wp-login.php" {
-			http.SetCookie(w, &http.Cookie{Name: "wordpress_logged_in_x", Value: "1", Path: "/"})
-			return
-		}
-		_, _ = w.Write([]byte("<!DOCTYPE html><html></html>"))
-	}))
-	defer srv.Close()
+	srv := testServer(t, []byte("<!DOCTYPE html><html></html>"), http.StatusOK)
 
 	_, err := newTestClient(t, srv.URL).Showtimes(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "HTML instead of JSON") {
@@ -113,18 +104,21 @@ func TestShowtimesRejectsHTMLResponse(t *testing.T) {
 	}
 }
 
-func TestShowtimesReportsHTTPStatus(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/wp-login.php" {
-			http.SetCookie(w, &http.Cookie{Name: "wordpress_logged_in_x", Value: "1", Path: "/"})
-			return
-		}
-		http.Error(w, "boom", http.StatusInternalServerError)
-	}))
-	defer srv.Close()
+func TestShowtimesRejectsMalformedJSON(t *testing.T) {
+	srv := testServer(t, []byte(`{"3462":`), http.StatusOK)
 
 	_, err := newTestClient(t, srv.URL).Showtimes(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "500") {
+	if err == nil || !strings.Contains(err.Error(), "decode showtimes feed") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestShowtimesRejectsUnknownDatetime(t *testing.T) {
+	body := []byte(`{"1":{"peliculas":{"2":{"datos_horario":{},"datos_pelicula":{"name":"M"},"horarios":{"3":{"datos_horario":{"id":"3","start_datetime":"31/12/2026 19:20"}}}}}}}`)
+	srv := testServer(t, body, http.StatusOK)
+
+	_, err := newTestClient(t, srv.URL).Showtimes(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "bad start_datetime") {
 		t.Fatalf("err = %v", err)
 	}
 }

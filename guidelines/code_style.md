@@ -22,7 +22,7 @@ Everything in English: docs, plans, comments, commit messages, identifiers and l
 ```text
 cmd/cinema-bot/main.go   flag/env parsing, wiring, loop, logging
 internal/config/         Config struct, Load from environment
-internal/primecinemas/   Client: login, showtimes, DataTables parsing
+internal/primecinemas/   Client: fetch and decode the showtimes feed
 internal/watch/          Decision logic, no I/O
 internal/state/          JSON file store
 internal/notify/         ntfy publisher
@@ -33,15 +33,15 @@ internal/notify/         ntfy publisher
 ## Error handling
 
 - Return errors; do not `panic` outside `main` and tests.
-- Wrap with context: `fmt.Errorf("login: %w", err)`.
+- Wrap with context: `fmt.Errorf("showtimes: %w", err)`.
 - `main` logs an error for a failed cycle with `slog.Error` and continues. Only invalid configuration stops the program, with a non-zero exit.
 - HTTP failures include the status code. Response bodies are never put in errors unless they are short and carry no credentials.
 
 ## Security & secrets
 
-- Credentials, ntfy topics and tokens come from environment variables only. An untracked `.env` file is fine; it is listed in `.gitignore`.
-- Never log a password, token or login request body. Log the user name at most.
-- Cookies live in memory only (`http.CookieJar`), never on disk.
+- Credentials and tokens come from environment variables only. An untracked `.env` file is fine; it is listed in `.gitignore`.
+- Never log a token, a request body or a full response body.
+- The bot sends no cinema credentials and keeps no session, so no cookie is ever stored.
 - All site requests use HTTPS with the standard client and a timeout.
 
 ## Patterns to follow

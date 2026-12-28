@@ -36,10 +36,7 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	client, err := primecinemas.New(cfg.BaseURL, cfg.User, cfg.Password, 30*time.Second, log)
-	if err != nil {
-		return err
-	}
+	client := primecinemas.New(cfg.ShowtimesURL, 30*time.Second, log)
 	ntfy := &notify.Ntfy{
 		Server: cfg.NtfyServer,
 		Topic:  cfg.NtfyTopic,
@@ -48,10 +45,11 @@ func run(log *slog.Logger) error {
 	}
 
 	dateKey := cfg.TargetDate.Format("2006-01-02")
+	clickURL := cfg.SiteURL + "/ecommerce/"
 	log.Info("watching",
 		"date", dateKey,
 		"interval", cfg.PollInterval,
-		"site", cfg.BaseURL,
+		"feed", cfg.ShowtimesURL,
 		"state_file", cfg.StateFile,
 	)
 
@@ -61,22 +59,26 @@ func run(log *slog.Logger) error {
 	poll := func() {
 		pollCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		rows, err := client.Showtimes(pollCtx)
+		shows, err := client.Showtimes(pollCtx)
 		if err != nil {
 			log.Error("poll failed", "date", dateKey, "err", err)
 			return
 		}
-		decision := watch.Evaluate(rows, cfg.TargetDate, time.Now(), store.Get(dateKey))
-		log.Info("poll",
+		decision := watch.Evaluate(shows, cfg.TargetDate, time.Now(), store.Get(dateKey))
+		attrs := []any{
 			"date", dateKey,
-			"rows", len(rows),
+			"rows", len(shows),
 			"matches", decision.Entry.Count,
 			"on_sale", decision.Entry.OnSale,
-		)
+		}
+		if len(shows) > 0 {
+			attrs = append(attrs, "earliest", shows[0].Start.Format("2006-01-02 15:04"))
+		}
+		log.Info("poll", attrs...)
 
 		if decision.Notify {
-			title := fmt.Sprintf("Tickets on sale for %s", dateKey)
-			if err := ntfy.Send(pollCtx, title, notificationBody(cfg.TargetDate, decision), cfg.BaseURL+"/ecommerce/"); err != nil {
+			title := fmt.Sprintf("Showtimes on sale for %s", dateKey)
+			if err := ntfy.Send(pollCtx, title, notificationBody(cfg.TargetDate, decision, clickURL), clickURL); err != nil {
 				log.Error("notify failed", "date", dateKey, "err", err)
 				return
 			}
@@ -100,9 +102,9 @@ func run(log *slog.Logger) error {
 	}
 }
 
-func notificationBody(date time.Time, decision watch.Decision) string {
-	body := fmt.Sprintf("%d showtime(s) for %s are on sale.\n\nBuy: https://primecinemas.com.bo/ecommerce/",
-		decision.Entry.Count, date.Format("2006-01-02"))
+func notificationBody(date time.Time, decision watch.Decision, clickURL string) string {
+	body := fmt.Sprintf("%d showtime(s) for %s are on sale.\n\nBuy: %s",
+		decision.Entry.Count, date.Format("2006-01-02"), clickURL)
 	if len(decision.Samples) > 0 {
 		body += "\n\nExamples:"
 		for _, sample := range decision.Samples {

@@ -4,15 +4,15 @@
 
 ## Availability
 
-The bot must survive weeks of unattended running on a home server, including network outages, a reboot and a changed password. One failed cycle never ends the process; the container restarts the binary on a crash. A missed notification is the only real failure, so an unreadable date or endpoint is logged at `Error`, not `Info`.
+The bot must survive weeks of unattended running on a home server, including network outages, a reboot and a change in the feed's address. One failed cycle never ends the process; the container restarts the binary on a crash. A missed notification is the only real failure, so an unreadable date or endpoint is logged at `Error`, not `Info`.
 
 ## Politeness towards the site
 
-At most one poll per 30 seconds, two HTTP requests per poll, and a client timeout of 30 seconds. No concurrency against the site. The bot uses a dedicated account so the owner can revoke it without losing their own.
+At most one poll per 30 seconds, one HTTP request per poll, and a client timeout of 30 seconds. No concurrency against the site. The bot sends no credentials and keeps no session, so it cannot lock or disturb an account.
 
 ## Security
 
-Credentials and tokens reach the process only through the environment. Logs never contain a password, a token or a cookie. The bot never writes to the cinema account.
+The ntfy token, when used, reaches the process only through the environment. Logs never contain a token. The bot holds no cinema credentials and never writes to the site.
 
 ## Observability
 

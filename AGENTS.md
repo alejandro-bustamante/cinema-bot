@@ -16,13 +16,13 @@ One person: the project owner, who goes to Prime Cinemas Cochabamba (Hupermall, 
 
 A single Go binary, standard library only, that:
 
-- logs in to `primecinemas.com.bo` with a dedicated bot account;
-- asks the site for the current showtimes about once per minute;
+- reads the site's public showtimes feed, with no account or login;
+- asks the feed for the current showtimes about once per minute;
 - checks whether any showtime exists for the configured target date;
 - sends one push notification through `ntfy.sh` when showtimes for that date first appear, and again only if they disappear and come back;
 - writes structured logs and keeps a small state file so a restart does not repeat a notification.
 
-Configuration lives in environment variables: target date, poll interval, account credentials, ntfy topic.
+Configuration lives in environment variables: target date, poll interval, ntfy topic.
 
 Packaging into a Docker image happens after the bot works locally, for deployment on a home server or NAS.
 
@@ -38,7 +38,7 @@ Packaging into a Docker image happens after the bot works locally, for deploymen
 
 ### Success criteria
 
-- With valid credentials, one poll logs in, fetches showtimes and logs the row count. Checked in the logs.
+- One poll fetches the showtimes feed and logs the row count. Checked in the logs.
 - When the endpoint starts returning a row for the target date, the owner's phone gets the ntfy notification within two poll cycles. Checked by hand once, then with a local fake server in tests.
 - A second poll with the same result sends no second notification. Checked with the state file and tests.
 - The bot tolerates a failed poll: it logs the error and tries again on the next cycle instead of exiting.
